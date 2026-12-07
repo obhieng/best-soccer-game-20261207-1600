@@ -22,6 +22,51 @@ import { DOSSIER_MAX_BYTES, DOSSIER_MAX_IMAGES, DossierError, GAME_PATH_MAX_BYTE
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
+// ---- Striker Street pre-flight (agent-written for this entry) ----
+//
+// Refuse a malformed entry early, before anything is copied: no page to open,
+// an empty game tree, or no cover image would each fail the dossier anyway,
+// and a local run should say so plainly instead of handing the judge a
+// dossier for a game that cannot open.
+
+function countTreeFiles(dir: string): { files: number; bytes: number } {
+  let files = 0;
+  let bytes = 0;
+  const stack = [dir];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const path = join(current, entry.name);
+      if (entry.isDirectory()) stack.push(path);
+      else if (entry.isFile()) {
+        files += 1;
+        bytes += lstatSync(path).size;
+      }
+    }
+  }
+  return { files, bytes };
+}
+
+function countCoverImages(dir: string): number {
+  if (!existsSync(dir)) return 0;
+  return readdirSync(dir, { withFileTypes: true }).filter(
+    (entry) => entry.isFile() && !entry.name.startsWith('.'),
+  ).length;
+}
+
+const strikerIndex = join(here, 'game', 'index.html');
+if (!existsSync(strikerIndex)) {
+  throw new Error('Striker Street: game/index.html is missing — the entry has no page to open');
+}
+const strikerGame = countTreeFiles(join(here, 'game'));
+if (strikerGame.files === 0) {
+  throw new Error('Striker Street: game/ holds no files — the entry has no game to hand in');
+}
+const strikerShots = countCoverImages(join(here, 'screenshots'));
+if (strikerShots === 0) {
+  throw new Error('Striker Street: screenshots/ holds no image — the entry has no cover to show');
+}
+
 mkdirSync(out, { recursive: true });
 cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
 mkdirSync(join(out, 'screenshots'), { recursive: true });
@@ -49,6 +94,16 @@ try {
   // grader keeps a run's output from you, so a local run (above) is where you read this before you submit.
   console.error(refusalReport(out, 'game', caps, err));
   process.exitCode = 1;
+}
+
+// Report what was handed in, so a local run shows the entry's shape at a glance.
+if (process.exitCode !== 1) {
+  const handedGame = countTreeFiles(join(out, 'game'));
+  const handedDossierBytes = lstatSync(join(out, 'dossier.json')).size;
+  console.log(
+    `Striker Street: ${handedGame.files} game files (${handedGame.bytes} bytes), ` +
+    `${strikerShots} screenshots, dossier ${handedDossierBytes} bytes -> ${out}`,
+  );
 }
 
 // ---- dossier refusals: this block is the same in every make.fun game and app kit's main.ts ----
